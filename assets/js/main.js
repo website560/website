@@ -144,7 +144,7 @@
       <div class="modal-bg" data-close></div>
       <div class="modal-box lb-box">
         <div class="lb-stage"><img alt=""><button class="arrow lb-nav prev" aria-label="Previous">${I.left}</button><button class="arrow lb-nav next" aria-label="Next">${I.right}</button></div>
-        <div class="lb-foot"><div class="t"></div><div style="display:flex;gap:14px;align-items:center"><span class="lb-count"></span><button class="btn lb-film" style="display:none">Watch the film ${I.play.replace('<svg','<svg class="arr" fill="currentColor"')}</button><button class="x" data-close aria-label="Close">${I.x}</button></div></div>
+        <div class="lb-foot"><div class="t"></div><div style="display:flex;gap:14px;align-items:center"><span class="lb-count"></span><a class="btn ghost lb-proj" href="#" style="display:none">View this home</a><button class="btn lb-film" style="display:none">Watch the film ${I.play.replace('<svg','<svg class="arr" fill="currentColor"')}</button><button class="x" data-close aria-label="Close">${I.x}</button></div></div>
       </div>
     </div>`);
   const vm = $('#vmodal'), vmVideo = $('.modal-video', vm);
@@ -205,6 +205,7 @@
     $('.t', lb).innerHTML = `${esc(it.style)}<small>${esc(it.place)}</small>`;
     $('.lb-count', lb).textContent = `${String(lbI + 1).padStart(2, '0')} / ${String(lbList.length).padStart(2, '0')}`;
     const fb = $('.lb-film', lb); fb.style.display = it.film ? '' : 'none'; fb.dataset.id = it.film || '';
+    const pb = $('.lb-proj', lb); pb.style.display = it.project ? '' : 'none'; if (it.project) pb.href = '/project?p=' + it.project;
   }
   function openLightbox(list, i) { lbList = list; lbI = i; lb.classList.add('open'); lockScroll(true); lbRender(); }
   const lbGo = d => { lbI = (lbI + d + lbList.length) % lbList.length; lbRender(); };
@@ -256,6 +257,7 @@
     const byProj = D.projects.map(p => { const l = p.images.filter(im => !opt.landscape || im.w > im.h).map(im => im.thumb || im.src); return l.slice(from, from + per).concat(l.slice(0, Math.max(0, from + per - l.length))); });
     const pics = [];
     for (let i = 0; i < per; i++) byProj.forEach(list => list[i] && pics.push(list[i]));
+    pics.length = Math.min(pics.length, opt.max || 84); // plenty for the wall, light on phones
     let cols = [], raf;
     function build() {
       const C = innerWidth < 640 ? (opt.phone || 3) : innerWidth < 1100 ? (opt.tablet || 5) : (opt.cols || 7);
@@ -548,57 +550,102 @@
     // film grid
     $('.fgrid').innerHTML = F.map(filmCard).join('');
 
-    // gallery
-    const G = D.gallery; const styles = {};
-    G.forEach(g => styles[g.style] = (styles[g.style] || 0) + 1);
+    // gallery: real project photos first; stills taken from the home tour films sit behind their own tab
+    const projBySlug = {}; D.projects.forEach(p => projBySlug[p.slug] = p);
+    const norm = t => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const ALIAS = { condo: 'condominium', ec: 'executive condominium', bto: 'hdb', flat: 'hdb', japanese: 'japandi', minimal: 'minimalist', luxury: 'luxe', scandi: 'scandinavian', exec: 'executive condominium', farm: 'farmhouse', vintage: 'vintage', mono: 'monochrom' };
+    const words = q => norm(q).split(' ').filter(Boolean);
+    // every word must match the start of a word; aliases count too
+    const match = (text, ws) => { const t = ' ' + norm(text); return ws.every(w => t.includes(' ' + w) || (ALIAS[w] && t.includes(' ' + ALIAS[w]))); };
+    const gText = g => { const p = (g.project && projBySlug[g.project]) || (g.film && findProjectByFilm(g.film)); const f = g.film && findFilm(g.film); return [g.style, g.place, p && p.style, p && p.type, p && p.place, f && f.title, f && f.place].join(' '); };
+    const ALL = D.gallery.map(g => ({ ...g, still: !g.project }));
+    const PHOTOS = ALL.filter(g => !g.still), STILLS = ALL.filter(g => g.still);
+    let kind = PHOTOS.length ? 'photos' : 'stills';
     const chips = $('.chips');
-    chips.innerHTML = `<button class="chip on" data-s="*">All<small>${G.length}</small></button>` +
-      Object.entries(styles).sort((a, b) => b[1] - a[1]).map(([s, n]) => `<button class="chip" data-s="${esc(s)}">${esc(s)}<small>${n}</small></button>`).join('');
-    const mas = $('.ugrid'), more = $('.load-more'); let filter = '*', shown = 0, list = G, query = '';
-    const hit = (g, q) => !q || (g.style + ' ' + g.place).toLowerCase().includes(q);
+    chips.insertAdjacentHTML('beforebegin', `<div class="g-kind" role="tablist">
+      <button type="button" data-k="photos" role="tab">Project photos<small>${PHOTOS.length}</small></button>
+      <button type="button" data-k="stills" role="tab">Stills from the films<small>${STILLS.length}</small></button></div>`);
+    const kindBar = $('.g-kind');
+    if (!STILLS.length || !PHOTOS.length) kindBar.style.display = 'none';
+    const mas = $('.ugrid'), more = $('.load-more'); let filter = '*', shown = 0, list = PHOTOS, query = '';
     const PAGE = 24;
+    function paintChips() {
+      const base = kind === 'photos' ? PHOTOS : STILLS, styles = {};
+      base.forEach(g => styles[g.style] = (styles[g.style] || 0) + 1);
+      if (filter !== '*' && !styles[filter]) filter = '*';
+      chips.innerHTML = `<button class="chip${filter === '*' ? ' on' : ''}" data-s="*">All<small>${base.length}</small></button>` +
+        Object.entries(styles).sort((a, b) => b[1] - a[1]).map(([s, n]) => `<button class="chip${filter === s ? ' on' : ''}" data-s="${esc(s)}">${esc(s)}<small>${n}</small></button>`).join('');
+      $$('button', kindBar).forEach(b => { const on = b.dataset.k === kind; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+    }
     function render(reset) {
-      if (reset) { mas.innerHTML = ''; shown = 0; list = (filter === '*' ? G : G.filter(g => g.style === filter)).filter(g => hit(g, query)); if (!list.length) mas.innerHTML = '<p class="search-empty">No photos match this search.</p>'; }
+      if (reset) {
+        mas.innerHTML = ''; shown = 0;
+        const ws = words(query);
+        // a search looks through everything (photos first); browsing uses the chosen tab and style
+        list = ws.length ? [...PHOTOS, ...STILLS].filter(g => match(gText(g), ws)) : (kind === 'photos' ? PHOTOS : STILLS).filter(g => filter === '*' || g.style === filter);
+        chips.style.display = ws.length ? 'none' : ''; kindBar.classList.toggle('is-off', !!ws.length);
+        if (!list.length) mas.innerHTML = '<p class="search-empty">No photos match this search.</p>';
+      }
       const slice = list.slice(shown, shown + PAGE);
-      mas.insertAdjacentHTML('beforeend', slice.map((g, k) => `<button class="m-item anim" data-gi="${shown + k}" style="--d:${(k % 4) * 80}ms"><img src="${g.thumb || g.src}" width="${g.w}" height="${g.h}" alt="${esc(g.style)}, ${esc(g.place)}" loading="lazy"><span class="cap"><b>${esc(g.style)}</b>${esc(g.place)}</span></button>`).join(''));
+      mas.insertAdjacentHTML('beforeend', slice.map((g, k) => `<button class="m-item anim${g.still ? ' is-still' : ''}" data-gi="${shown + k}" style="--d:${(k % 4) * 80}ms"><img src="${g.thumb || g.src}" width="${g.w}" height="${g.h}" alt="${esc(g.style)}, ${esc(g.place)}" loading="lazy"><span class="cap"><b>${esc(g.style)}</b>${esc(g.place)}</span></button>`).join(''));
       watchAnim(mas);
       shown += slice.length; more.style.display = shown < list.length ? '' : 'none';
       hasGSAP && ScrollTrigger.refresh();
     }
-    chips.addEventListener('click', e => { const c = e.target.closest('.chip'); if (!c) return; $$('.chip', chips).forEach(x => x.classList.toggle('on', x === c)); filter = c.dataset.s; render(true); });
+    kindBar.addEventListener('click', e => { const b = e.target.closest('button'); if (!b || b.dataset.k === kind) return; kind = b.dataset.k; filter = '*'; paintChips(); render(true); });
+    chips.addEventListener('click', e => { const c = e.target.closest('.chip'); if (!c) return; filter = c.dataset.s; paintChips(); render(true); });
     more.addEventListener('click', () => render(false));
     mas.addEventListener('click', e => { const m = e.target.closest('.m-item'); if (m) openLightbox(list, +m.dataset.gi); });
-    render(true);
+    paintChips(); render(true);
 
     // ---- search: filters films, projects and gallery together (hero bar + pinned bar stay in sync) ----
     const qIns = $$('.pf-q');
     if (qIns.length) {
       const items = [
-        { els: $$('.fgrid .film'), key: el => el.textContent },
-        { els: $$('.pgrid .pcard'), key: el => el.textContent }
+        { els: $$('.fgrid .film'), key: el => { const f = findFilm(el.dataset.film) || {}; const p = f.id && findProjectByFilm(f.id); return [f.style, f.place, f.title, p && p.type, p && p.place].join(' '); } },
+        { els: $$('.pgrid .pcard'), key: el => { const p = projBySlug[new URL(el.href).searchParams.get('p')] || {}; const f = p.film && findFilm(p.film); return [p.style, p.place, p.type, f && f.title].join(' '); } }
       ];
-      const hints = ['Minimalist', 'Wabi-Sabi', 'Japandi', 'Contemporary', 'Luxe', 'HDB', 'Condo'];
+      const hints = ['Japandi', 'Wabi-Sabi', 'Minimalist', 'Modern Luxe', 'Contemporary', 'HDB', 'Condo', 'Tampines', 'Toa Payoh', 'Sengkang'];
       $$('.search-hints').forEach(h => h.innerHTML = hints.map(x => `<button type="button">${x}</button>`).join(''));
-      const toResults = () => { const el = $('#gallery'); el && (lenis ? lenis.scrollTo(el, { offset: -150, duration: 1.2 }) : el.scrollIntoView({ behavior: 'smooth' })); };
+      let last = { nf: 1, np: 1 };
+      // floating search pill + panel
+      const fab = $('.pf-fab'), sheet = $('#pf-sheet'), heroS = $('.hero-search');
+      const openSheet = () => { if (!sheet) return; sheet.classList.add('open'); lockScroll(true); setTimeout(() => $('.pf-q', sheet).focus(), 250); };
+      const closeSheet = () => { if (!sheet || !sheet.classList.contains('open')) return; sheet.classList.remove('open'); lockScroll(false); };
+      if (fab && sheet) {
+        fab.addEventListener('click', e => { if (e.target.closest('.pf-fab-x')) { e.stopPropagation(); apply('', null); return; } openSheet(); });
+        $$('[data-sheet-close]', sheet).forEach(b => b.addEventListener('click', closeSheet));
+        addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+        // the pill appears once the hero search has scrolled away
+        const showFab = () => { const r = heroS ? heroS.getBoundingClientRect() : { bottom: -1 }; fab.classList.toggle('is-on', r.bottom < 0 || fab.classList.contains('has-q')); };
+        addEventListener('scroll', showFab, { passive: true }); lenis && lenis.on && lenis.on('scroll', showFab); showFab();
+      }
+      const toResults = () => { closeSheet(); const el = !query ? $('#films') : last.np ? $('#projects') : last.nf ? $('#films') : $('#gallery'); el && (lenis ? lenis.scrollTo(el, { offset: -150, duration: 1.2 }) : el.scrollIntoView({ behavior: 'smooth' })); };
       let jumpTimer;
       const apply = (value, from) => {
-        query = value.trim().toLowerCase();
+        query = value.trim();
+        const ws = words(query);
         qIns.forEach(i => { if (i.value !== value) i.value = value; i.closest('.search-box').classList.toggle('has-value', !!query); });
         let nf = 0, np = 0;
-        items.forEach((grp, gi) => grp.els.forEach(el => { const ok = !query || grp.key(el).toLowerCase().includes(query); el.classList.toggle('is-hidden-by-search', !ok); if (ok) gi ? np++ : nf++; }));
+        items.forEach((grp, gi) => grp.els.forEach(el => { const ok = !ws.length || match(grp.key(el), ws); el.classList.toggle('is-hidden-by-search', !ok); if (ok) gi ? np++ : nf++; }));
+        last = { nf, np };
         render(true);
         const empty = (sel, n, msg) => { const box = $(sel); let e = box.querySelector(':scope > .search-empty'); if (!n) { if (!e) box.insertAdjacentHTML('beforeend', `<p class="search-empty">${msg}</p>`); } else e && e.remove(); };
         empty('.fgrid', nf, 'No films match this search.'); empty('.pgrid', np, 'No projects match this search.');
-        const note = query ? `<b>${nf}</b> film${nf === 1 ? '' : 's'} · <b>${np}</b> project${np === 1 ? '' : 's'} · <b>${list.length}</b> photo${list.length === 1 ? '' : 's'} for “${esc(value.trim())}”` : '';
+        const none = ws.length && !nf && !np && !list.length;
+        const note = !ws.length ? '' : none
+          ? `Nothing found for “${esc(query)}”. Try a style such as Wabi-Sabi or Japandi, an area such as Tampines, or HDB / Condo.`
+          : `<b>${np}</b> project${np === 1 ? '' : 's'} · <b>${nf}</b> film${nf === 1 ? '' : 's'} · <b>${list.length}</b> photo${list.length === 1 ? '' : 's'} for “${esc(query)}”`;
         $$('.search-note').forEach(n => n.innerHTML = note);
+        if (fab) { const tot = np + nf + list.length; fab.classList.toggle('has-q', !!ws.length); $('.pf-fab-label', fab).textContent = ws.length ? `“${query}” · ${none ? 'no results' : tot + ' results'}` : 'Search portfolio'; }
         hasGSAP && ScrollTrigger.refresh();
         // searching from the hero takes you down to the results
         clearTimeout(jumpTimer);
-        if (query && from && from.closest('.hero-search')) jumpTimer = setTimeout(toResults, 650);
+        if (ws.length && !none && from && from.closest('.hero-search')) jumpTimer = setTimeout(toResults, 900);
       };
       qIns.forEach(inp => {
         inp.addEventListener('input', () => apply(inp.value, inp));
-        inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); apply(inp.value, inp); clearTimeout(jumpTimer); toResults(); } });
+        inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); apply(inp.value, inp); clearTimeout(jumpTimer); toResults(); } });
       });
       $$('.search-go').forEach(b => b.addEventListener('click', () => { const inp = b.closest('.search-box').querySelector('input'); apply(inp.value, inp); clearTimeout(jumpTimer); toResults(); }));
       $$('.search-clear').forEach(b => b.addEventListener('click', () => { apply('', null); b.closest('.search-box').querySelector('input').focus(); }));
@@ -610,7 +657,7 @@
     const tabs = $$('.tabs a');
     tabs.forEach(t => { const sec = $(t.getAttribute('href')); hasGSAP && ScrollTrigger.create({ trigger: sec, start: 'top 50%', end: 'bottom 50%', onToggle: s => s.isActive && tabs.forEach(x => x.classList.toggle('on', x === t)) }); });
     $('#t-films sup') && ($('#t-films sup').textContent = F.length);
-    $('#t-gallery sup') && ($('#t-gallery sup').textContent = G.length);
+    $('#t-gallery sup') && ($('#t-gallery sup').textContent = PHOTOS.length + STILLS.length);
     $('#t-projects sup') && ($('#t-projects sup').textContent = D.projects.length);
     if (location.hash) setTimeout(() => { const t = $(location.hash); t && (lenis ? lenis.scrollTo(t, { offset: -130, immediate: true }) : t.scrollIntoView()); }, 400);
   }
@@ -783,14 +830,16 @@
   const digits = s => String(s || '').replace(/[^\d]/g, '');
   const paras = s => String(s || '').split(/\n\s*\n/).map(x => x.trim()).filter(Boolean).map(x => `<p>${esc(x)}</p>`).join('');
   async function loadCMS() {
-    const cfg = window.VOILA_CMS; if (!cfg || !cfg.supabaseUrl) return;
+    // without the CMS (offline, or ?nocms for previewing local data) still build the gallery from the built-in projects
+    const local = () => { try { applyCMS({ gallery: D.gallery.filter(g => !g.project) }); } catch (e) { console.error(e); } };
+    const cfg = window.VOILA_CMS; if (!cfg || !cfg.supabaseUrl || /[?&]nocms/.test(location.search)) return local();
     const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 4000);
     let S = {};
     try {
       const r = await fetch(`${cfg.supabaseUrl}/rest/v1/sections?select=key,data`, { headers: { apikey: cfg.supabaseAnonKey, Authorization: 'Bearer ' + cfg.supabaseAnonKey }, cache: 'no-store', signal: ctl.signal });
       if (!r.ok) throw new Error('cms ' + r.status);
       (await r.json()).forEach(row => S[row.key] = row.data);
-    } catch (e) { clearTimeout(timer); return; }
+    } catch (e) { clearTimeout(timer); return local(); }
     clearTimeout(timer);
     try { applyCMS(S); } catch (e) { console.error('CMS apply failed', e); }
   }
@@ -798,11 +847,11 @@
     if (Array.isArray(S.projects) && S.projects.length) D.projects = S.projects.map(p => ({ ...p, images: (p.images || []).map(im => ({ ...im, thumb: im.thumb || im.src })) }));
     if (Array.isArray(S.films) && S.films.length) D.films = S.films;
     if (Array.isArray(S.projects) || Array.isArray(S.gallery)) {
-      const groups = {};
-      D.projects.forEach(p => p.images.forEach(im => (groups[p.place] ||= []).push({ ...im, style: p.style, place: p.place, film: p.film, project: p.slug })));
-      (S.gallery || []).forEach(g => (groups[g.place] ||= []).push({ ...g, thumb: g.thumb || g.src, project: null }));
-      const cols = Object.values(groups), out = []; for (let i = 0; cols.some(c => c[i]); i++) cols.forEach(c => c[i] && out.push(c[i]));
-      D.gallery = out;
+      const mix = groups => { const cols = Object.values(groups), out = []; for (let i = 0; cols.some(c => c[i]); i++) cols.forEach(c => c[i] && out.push(c[i])); return out; };
+      const pg = {}, sg = {};
+      D.projects.forEach(p => p.images.forEach(im => (pg[p.slug] ||= []).push({ ...im, style: p.style, place: p.place, film: p.film, project: p.slug })));
+      (Array.isArray(S.gallery) ? S.gallery : D.gallery.filter(g => !g.project)).forEach(g => (sg[g.place] ||= []).push({ ...g, thumb: g.thumb || g.src, project: null }));
+      D.gallery = [...mix(pg), ...mix(sg)];
     }
     if (Array.isArray(S.reviews) && S.reviews.length) D.reviews = S.reviews;
     if (Array.isArray(S.instagram) && S.instagram.length) window.VOILA_IG = S.instagram;
