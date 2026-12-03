@@ -43,7 +43,7 @@
     
     <header class="nav ${page === 'home' ? 'is-light is-hidden' : ['shop', 'product', 'order'].includes(page) ? '' : 'is-light'}" id="nav">
       <div class="wrap">
-        <a href="/" class="nav-logo" aria-label="Voilà home">${LOGO()}</a>
+        <div class="nav-left"><a href="/" class="nav-logo" aria-label="Voilà home">${LOGO()}</a><button type="button" class="nav-search" aria-label="Search the portfolio" aria-controls="vsearch" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span class="ns-label">Search</span><span class="ns-x" aria-label="Clear search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></span></button></div>
         <ul class="nav-links">${NAV.map(([h, t]) => `<li><a href="${h}" class="${h === activeHref ? 'active' : ''}">${t}</a></li>`).join('')}</ul>
         <div class="nav-right">
           <button class="cart-btn" data-cart-open aria-label="Cart"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 8h14l-1.2 11.2a1 1 0 0 1-1 .8H7.2a1 1 0 0 1-1-.8z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></svg><span class="cart-count" hidden>0</span></button>
@@ -55,7 +55,21 @@
     <a class="wa-float" href="https://wa.me/6580330071" target="_blank" rel="noopener" aria-label="Chat with Voilà on WhatsApp">${I.wa}</a>
     <nav class="menu" aria-label="Mobile">
       <ul>${NAV.map(([h, t]) => `<li><a href="${h}">${t}</a></li>`).join('')}</ul>
-    </nav>`);
+    </nav>
+    <div class="vs" id="vsearch" role="dialog" aria-modal="true" aria-label="Search the portfolio">
+      <div class="vs-bg" data-vs-close></div>
+      <div class="vs-box">
+        <div class="vs-head">
+          <form class="search-box" role="search" onsubmit="return false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input class="vs-q" type="search" placeholder="Search a style, area, HDB or Condo" autocomplete="off" aria-label="Search the portfolio"><button type="button" class="search-clear vs-clear" aria-label="Clear"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form>
+          <button type="button" class="x" data-vs-close aria-label="Close search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </div>
+        <div class="vs-scope" role="tablist" aria-label="Search in">
+          <button type="button" data-in="all" role="tab">Everything<small></small></button><button type="button" data-in="projects" role="tab">Projects<small></small></button><button type="button" data-in="films" role="tab">Home tour films<small></small></button><button type="button" data-in="photos" role="tab">Photos<small></small></button>
+        </div>
+        <div class="vs-body"></div>
+        <div class="vs-foot" hidden><button type="button" class="btn vs-go"></button></div>
+      </div>
+    </div>`);
 
   const footerSlot = $('#footer');
   if (footerSlot) footerSlot.outerHTML = `
@@ -127,6 +141,104 @@
     </a>`;
   const findFilm = id => (D.films || []).find(f => f.id === id);
   const findProjectByFilm = id => (D.projects || []).find(p => p.film === id);
+
+  /* ---------------- search helpers: every word must match the start of a word (aliases count) ---------------- */
+  const sNorm = t => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const S_ALIAS = { condo: 'condominium', ec: 'executive condominium', exec: 'executive condominium', bto: 'hdb', flat: 'hdb', japanese: 'japandi', minimal: 'minimalist', luxury: 'luxe', scandi: 'scandinavian', farm: 'farmhouse', mono: 'monochrom' };
+  const sWords = q => sNorm(q).split(' ').filter(Boolean);
+  const sMatch = (text, ws) => { const t = ' ' + sNorm(text); return ws.every(w => t.includes(' ' + w) || (S_ALIAS[w] && t.includes(' ' + S_ALIAS[w]))); };
+  const projText = p => { const f = p.film && findFilm(p.film); return [p.style, p.place, p.type, f && f.title].join(' '); };
+  const filmText = f => { const p = findProjectByFilm(f.id); return [f.style, f.place, f.title, p && p.style, p && p.type, p && p.place].join(' '); };
+  // facets for filtering: style, home type, and everything as text
+  const TYPE_OF = { HDB: 'hdb', Condo: 'condominium', EC: 'executive condominium' };
+  const phrase = (hay, v) => (' ' + sNorm(hay) + ' ').includes(' ' + sNorm(v) + ' ');
+  const projFacet = p => ({ style: p.style, type: p.type, text: projText(p) });
+  const filmFacet = f => { const p = findProjectByFilm(f.id); return { style: [f.style, p && p.style].join(' / '), type: p && p.type, text: filmText(f) }; };
+  const photoFacet = g => { const p = (g.project && (D.projects || []).find(x => x.slug === g.project)) || (g.film && findProjectByFilm(g.film)); return { style: [g.style, p && p.style].join(' / '), type: p && p.type, text: photoText(g) }; };
+  const noSel = () => ({ style: [], type: [], area: [] });
+  // null when nothing is chosen; otherwise a test: typed words AND (any chosen style) AND (any chosen type) AND (any chosen area)
+  const makeTest = (q, sel = noSel()) => {
+    const ws = sWords(q), st = sel.style || [], ty = sel.type || [], ar = sel.area || [];
+    if (!ws.length && !st.length && !ty.length && !ar.length) return null;
+    return x => sMatch(x.text, ws) && (!st.length || st.some(v => phrase(x.style, v))) && (!ty.length || ty.some(v => sNorm(x.type) === TYPE_OF[v])) && (!ar.length || ar.some(v => phrase(x.text, v)));
+  };
+  const describe = (q, sel = noSel()) => [String(q || '').trim(), ...(sel.style || []), ...(sel.type || []), ...(sel.area || [])].filter(Boolean).join(' + ');
+  const photoText = g => { const p = (g.project && (D.projects || []).find(x => x.slug === g.project)) || (g.film && findProjectByFilm(g.film)); const f = g.film && findFilm(g.film); return [g.style, g.place, p && p.style, p && p.type, p && p.place, f && f.title, f && f.place].join(' '); };
+
+
+  /* ---------------- site search: button at the top left of the header, panel drops down under it ---------------- */
+  const VS = (() => {
+    const box = $('#vsearch'), head = $('.nav .nav-search'), tabsNav = page === 'portfolio' && $('.tabs');
+    // on the portfolio the search sits at the top left, just under the section tabs, and travels with them
+    if (tabsNav) tabsNav.insertAdjacentHTML('beforeend', head.outerHTML.replace('class="nav-search"', 'class="nav-search tabs-find"'));
+    const btns = $$('.tabs .nav-search');
+    if (!box || !btns.length) return { setActive() {} };
+    const inp = $('.vs-q', box), body = $('.vs-body', box), foot = $('.vs-foot', box), go = $('.vs-go', box), tabs = $$('.vs-scope button', box);
+    const LABEL = { all: 'Everything', projects: 'Projects', films: 'Home tour films', photos: 'Photos' };
+    const AREAS = ['Tampines', 'Sengkang', 'Punggol', 'Toa Payoh', 'Serangoon', 'Bukit Timah', 'Tengah', 'Anchorvale', 'Simei', 'Eunos', 'Pasir Ris', 'Keppel Bay', 'Holland', 'Hillview', 'Henderson', 'Lim Liak', 'Margaret Drive', 'Shunfu', 'Jalan Rajah', 'Tenteram', 'Upper Changi', 'Fernvale', 'Telok Blangah', 'Upper Thomson'];
+    let scope = 'all', sel = noSel();
+    const find = q => { const t = makeTest(q, sel); if (!t) return null; return { projects: D.projects.filter(p => t(projFacet(p))), films: (D.films || []).filter(f => t(filmFacet(f))), photos: (D.gallery || []).filter(g => t(photoFacet(g))) }; };
+    const total = (r, sc) => sc === 'all' ? r.projects.length + r.films.length + r.photos.length : r[sc].length;
+    const chips = (g, list) => list.map(t => `<button type="button" class="vs-chip${sel[g].includes(t) ? ' on' : ''}" data-g="${g}" aria-pressed="${sel[g].includes(t)}">${esc(t)}</button>`).join('');
+    function suggest() {
+      const st = {}; D.projects.forEach(p => st[p.style] = (st[p.style] || 0) + 1);
+      const styles = Object.entries(st).sort((a, b) => b[1] - a[1]).slice(0, 12).map(x => x[0]);
+      const areas = AREAS.filter(a => { const ws = sWords(a); return D.projects.some(p => sMatch(projText(p), ws)) || (D.films || []).some(f => sMatch(filmText(f), ws)); });
+      const n = sel.style.length + sel.type.length + sel.area.length;
+      return `<div class="vs-filters"><p class="vs-k">Filter by <small>pick as many as you like</small>${n ? '<button type="button" class="vs-reset">Clear filters</button>' : ''}</p><p class="vs-k2">Style</p><div class="vs-chips">${chips('style', styles)}</div><p class="vs-k2">Home type</p><div class="vs-chips">${chips('type', ['HDB', 'Condo', 'EC'])}</div><p class="vs-k2">Area</p><div class="vs-chips">${chips('area', areas)}</div></div>`;
+    }
+    function paint() {
+      const q = inp.value.trim(), r = find(q);
+      inp.closest('.search-box').classList.toggle('has-value', !!q);
+      tabs.forEach(t => { const on = t.dataset.in === scope; t.classList.toggle('on', on); t.setAttribute('aria-selected', on); $('small', t).textContent = r ? total(r, t.dataset.in) : ''; });
+      const keepY = body.scrollTop;
+      if (!r) { body.innerHTML = suggest(); foot.hidden = true; body.scrollTop = keepY; return; }
+      const n = total(r, scope);
+      if (!n) { body.innerHTML = `<p class="vs-none">Nothing${scope === 'all' ? '' : ' in ' + LABEL[scope]} matches “${esc(describe(q, sel))}”. Try removing a filter.</p>` + suggest(); foot.hidden = true; body.scrollTop = keepY; return; }
+      const one = scope !== 'all', show = k => scope === 'all' || scope === k;
+      let h = '';
+      if (show('projects') && r.projects.length) h += `<p class="vs-k">Projects <small>${r.projects.length}</small></p>` + r.projects.slice(0, one ? 12 : 4).map(p => `<a class="vs-row" href="/project?p=${p.slug}"><img src="${p.images[0].thumb || p.images[0].src}" alt="" loading="lazy"><span><b>${esc(p.style)}</b><small>${esc(p.place)} · ${esc(p.type)}</small></span></a>`).join('');
+      if (show('films') && r.films.length) h += `<p class="vs-k">Home tour films <small>${r.films.length}</small></p>` + r.films.slice(0, one ? 12 : 3).map(f => `<button type="button" class="vs-row" data-film="${esc(f.id)}"><img src="${f.thumb || thumb(f.id)}" alt="" loading="lazy"><span><b>${esc(f.style)}</b><small>${esc(f.place)} · Film</small></span><i class="vs-play">${I.play}</i></button>`).join('');
+      if (show('photos') && r.photos.length) h += `<p class="vs-k">Photos <small>${r.photos.length}</small></p><div class="vs-photos">` + r.photos.slice(0, one ? 18 : 6).map(g => `<button type="button" class="vs-ph" data-photos><img src="${g.thumb || g.src}" alt="" loading="lazy"></button>`).join('') + '</div>';
+      body.innerHTML = suggest() + (h ? '<div class="vs-results">' + h + '</div>' : ''); foot.hidden = false; body.scrollTop = keepY;
+      go.innerHTML = `Show all ${n} ${one ? LABEL[scope].toLowerCase() : 'results'} ${I.arr}`;
+    }
+    const open = from => {
+      if (box.classList.contains('open')) return;
+      // drop the panel from the button that opened it (unless that would leave it too little room)
+      const r = from && from.getBoundingClientRect();
+      if (r && r.bottom < innerHeight * .45 && innerWidth > 640) { box.style.setProperty('--vs-top', r.bottom + 10 + 'px'); box.style.setProperty('--vs-left', r.left + 'px'); }
+      else { box.style.removeProperty('--vs-top'); box.style.removeProperty('--vs-left'); }
+      box.classList.add('open'); document.body.classList.add('vs-open'); btns.forEach(b => b.setAttribute('aria-expanded', 'true')); lockScroll(true); paint(); setTimeout(() => inp.focus(), 60); };
+    const close = () => { if (!box.classList.contains('open')) return; box.classList.remove('open'); document.body.classList.remove('vs-open'); btns.forEach(b => b.setAttribute('aria-expanded', 'false')); lockScroll(false); };
+    const submit = sc => {
+      const q = inp.value.trim(); if (!makeTest(q, sel)) return inp.focus(); sc = sc || scope;
+      if (page === 'portfolio' && window.__pfSearch) { close(); window.__pfSearch(q, sc, sel); }
+      else location.href = `/portfolio?q=${encodeURIComponent(q)}${sc !== 'all' ? '&in=' + sc : ''}`;
+    };
+    const idle = b => b.classList.contains('tabs-find') ? 'Search the portfolio' : 'Search';
+    // label = what is being searched; q/s keep the panel in step with searches made elsewhere (the hero box)
+    function setActive(label, n, q, s) { if (q !== undefined) inp.value = q; if (s) sel = { style: [...s.style], type: [...s.type], area: [...s.area] }; btns.forEach(b => { b.classList.toggle('has-q', !!label); $('.ns-label', b).textContent = label ? `${label} · ${n} result${n === 1 ? '' : 's'}` : idle(b); }); }
+    btns.forEach(b => { $('.ns-label', b).textContent = idle(b); b.addEventListener('click', e => { if (e.target.closest('.ns-x')) { e.stopPropagation(); sel = noSel(); inp.value = ''; window.__pfSearch ? window.__pfSearch('', 'all', noSel()) : setActive(''); return; } open(b); }); });
+    $$('[data-vs-close]', box).forEach(b => b.addEventListener('click', close));
+    inp.addEventListener('input', paint);
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+    $('.vs-clear', box).addEventListener('click', () => { inp.value = ''; paint(); inp.focus(); });
+    tabs.forEach(t => t.addEventListener('click', () => { scope = t.dataset.in; paint(); }));
+    body.addEventListener('click', e => {
+      const c = e.target.closest('.vs-chip'); if (c) { const g = sel[c.dataset.g], v = c.textContent, i = g.indexOf(v); i < 0 ? g.push(v) : g.splice(i, 1); paint(); return; }
+      if (e.target.closest('.vs-reset')) { sel = noSel(); paint(); return; }
+      const f = e.target.closest('[data-film]'); if (f) { close(); openVideo(f.dataset.film); return; }
+      if (e.target.closest('[data-photos]')) return submit('photos');
+      if (e.target.closest('a.vs-row')) close();
+    });
+    go.addEventListener('click', () => submit());
+    addEventListener('keydown', e => {
+      if (e.key === 'Escape') close();
+      else if (e.key === '/' && !/^(input|textarea|select)$/i.test((document.activeElement || {}).tagName || '')) { e.preventDefault(); btns[0] && open(btns[0]); }
+    });
+    return { setActive, open };
+  })();
 
   /* ---------------- video modal ---------------- */
   document.body.insertAdjacentHTML('beforeend', `
@@ -514,50 +626,14 @@
     $$('.fgrid .film').forEach((c, i) => { c.classList.add('anim'); c.style.setProperty('--d', (i % 3) * 90 + 'ms'); });
     CurvedWall($('.rise-wall'), { from: 0, per: 6, curve: false, landscape: true, cols: 6, tablet: 5, phone: 3, speed: .4 });
 
-    // cinema slider
-    const stage = $('.cinema-stage'); const F = D.films; let ci = 0, timer;
-    stage.innerHTML = F.map((f, i) => `
-      <div class="cine" data-i="${i}" data-cursor="Play">
-        <img src="${f.thumb || thumb(f.id)}" ${thumbFallback} alt="${esc(f.style)}, ${esc(f.place)}" loading="${i < 3 ? 'eager' : 'lazy'}" draggable="false">
-        <div class="cine-cap"><div><span class="k">${esc(f.style)} · ${esc(f.dur)}</span><h3>${esc(f.place)}</h3></div><span class="film-play">${I.play}</span></div>
-      </div>`).join('');
-    const cines = $$('.cine', stage);
-    function layout() {
-      const w = cines[0].getBoundingClientRect().width, gap = mobile() ? 16 : 40;
-      cines.forEach((c, i) => {
-        let d = i - ci; const n = F.length;
-        if (d > n / 2) d -= n; if (d < -n / 2) d += n;
-        const vis = Math.abs(d) <= 2;
-        c.style.transform = `translateX(calc(-50% + ${d * (w + gap)}px)) scale(${d === 0 ? 1 : .86})`;
-        c.style.opacity = vis ? 1 : 0; c.style.zIndex = 10 - Math.abs(d); c.style.pointerEvents = vis ? '' : 'none';
-        c.classList.toggle('is-active', d === 0);
-      });
-      $('.cinema-count').innerHTML = `<span>${String(ci + 1).padStart(2, '0')}</span> / ${F.length}`;
-    }
-    const go = d => { ci = (ci + d + F.length) % F.length; layout(); auto(); };
-    const auto = () => { clearInterval(timer); timer = setInterval(() => go(1), 5500); };
-    stage.addEventListener('click', e => {
-      const c = e.target.closest('.cine'); if (!c) return;
-      const i = +c.dataset.i; if (i === ci) openVideo(F[i].id); else { ci = i; layout(); auto(); }
-    });
-    $('.cinema .prev').onclick = () => go(-1); $('.cinema .next').onclick = () => go(1);
-    let sx = null;
-    stage.addEventListener('pointerdown', e => sx = e.clientX);
-    stage.addEventListener('pointerup', e => { if (sx !== null && Math.abs(e.clientX - sx) > 50) go(e.clientX < sx ? 1 : -1); sx = null; });
-    addEventListener('resize', layout); layout(); auto();
-    stage.addEventListener('mouseenter', () => clearInterval(timer)); stage.addEventListener('mouseleave', auto);
+    const F = D.films;
 
     // film grid
     $('.fgrid').innerHTML = F.map(filmCard).join('');
 
     // gallery: real project photos first; stills taken from the home tour films sit behind their own tab
     const projBySlug = {}; D.projects.forEach(p => projBySlug[p.slug] = p);
-    const norm = t => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-    const ALIAS = { condo: 'condominium', ec: 'executive condominium', bto: 'hdb', flat: 'hdb', japanese: 'japandi', minimal: 'minimalist', luxury: 'luxe', scandi: 'scandinavian', exec: 'executive condominium', farm: 'farmhouse', vintage: 'vintage', mono: 'monochrom' };
-    const words = q => norm(q).split(' ').filter(Boolean);
-    // every word must match the start of a word; aliases count too
-    const match = (text, ws) => { const t = ' ' + norm(text); return ws.every(w => t.includes(' ' + w) || (ALIAS[w] && t.includes(' ' + ALIAS[w]))); };
-    const gText = g => { const p = (g.project && projBySlug[g.project]) || (g.film && findProjectByFilm(g.film)); const f = g.film && findFilm(g.film); return [g.style, g.place, p && p.style, p && p.type, p && p.place, f && f.title, f && f.place].join(' '); };
+    const norm = sNorm, words = sWords, match = sMatch, gText = photoText;
     const ALL = D.gallery.map(g => ({ ...g, still: !g.project }));
     const PHOTOS = ALL.filter(g => !g.still), STILLS = ALL.filter(g => g.still);
     let kind = PHOTOS.length ? 'photos' : 'stills';
@@ -567,7 +643,7 @@
       <button type="button" data-k="stills" role="tab">Stills from the films<small>${STILLS.length}</small></button></div>`);
     const kindBar = $('.g-kind');
     if (!STILLS.length || !PHOTOS.length) kindBar.style.display = 'none';
-    const mas = $('.ugrid'), more = $('.load-more'); let filter = '*', shown = 0, list = PHOTOS, query = '';
+    const mas = $('.ugrid'), more = $('.load-more'); let filter = '*', shown = 0, list = PHOTOS, query = '', test = null;
     const PAGE = 24;
     function paintChips() {
       const base = kind === 'photos' ? PHOTOS : STILLS, styles = {};
@@ -580,10 +656,9 @@
     function render(reset) {
       if (reset) {
         mas.innerHTML = ''; shown = 0;
-        const ws = words(query);
         // a search looks through everything (photos first); browsing uses the chosen tab and style
-        list = ws.length ? [...PHOTOS, ...STILLS].filter(g => match(gText(g), ws)) : (kind === 'photos' ? PHOTOS : STILLS).filter(g => filter === '*' || g.style === filter);
-        chips.style.display = ws.length ? 'none' : ''; kindBar.classList.toggle('is-off', !!ws.length);
+        list = test ? [...PHOTOS, ...STILLS].filter(g => test(photoFacet(g))) : (kind === 'photos' ? PHOTOS : STILLS).filter(g => filter === '*' || g.style === filter);
+        chips.style.display = test ? 'none' : ''; kindBar.classList.toggle('is-off', !!test);
         if (!list.length) mas.innerHTML = '<p class="search-empty">No photos match this search.</p>';
       }
       const slice = list.slice(shown, shown + PAGE);
@@ -602,55 +677,52 @@
     const qIns = $$('.pf-q');
     if (qIns.length) {
       const items = [
-        { els: $$('.fgrid .film'), key: el => { const f = findFilm(el.dataset.film) || {}; const p = f.id && findProjectByFilm(f.id); return [f.style, f.place, f.title, p && p.type, p && p.place].join(' '); } },
-        { els: $$('.pgrid .pcard'), key: el => { const p = projBySlug[new URL(el.href).searchParams.get('p')] || {}; const f = p.film && findFilm(p.film); return [p.style, p.place, p.type, f && f.title].join(' '); } }
+        { els: $$('.fgrid .film'), key: el => { const f = findFilm(el.dataset.film); return f ? filmFacet(f) : { text: '' }; } },
+        { els: $$('.pgrid .pcard'), key: el => { const p = projBySlug[new URL(el.href).searchParams.get('p')]; return p ? projFacet(p) : { text: '' }; } }
       ];
       const hints = ['Japandi', 'Wabi-Sabi', 'Minimalist', 'Modern Luxe', 'Contemporary', 'HDB', 'Condo', 'Tampines', 'Toa Payoh', 'Sengkang'];
       $$('.search-hints').forEach(h => h.innerHTML = hints.map(x => `<button type="button">${x}</button>`).join(''));
-      let last = { nf: 1, np: 1 };
-      // floating search pill + panel
-      const fab = $('.pf-fab'), sheet = $('#pf-sheet'), heroS = $('.hero-search');
-      const openSheet = () => { if (!sheet) return; sheet.classList.add('open'); lockScroll(true); setTimeout(() => $('.pf-q', sheet).focus(), 250); };
-      const closeSheet = () => { if (!sheet || !sheet.classList.contains('open')) return; sheet.classList.remove('open'); lockScroll(false); };
-      if (fab && sheet) {
-        fab.addEventListener('click', e => { if (e.target.closest('.pf-fab-x')) { e.stopPropagation(); apply('', null); return; } openSheet(); });
-        $$('[data-sheet-close]', sheet).forEach(b => b.addEventListener('click', closeSheet));
-        addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
-        // the pill appears once the hero search has scrolled away
-        const showFab = () => { const r = heroS ? heroS.getBoundingClientRect() : { bottom: -1 }; fab.classList.toggle('is-on', r.bottom < 0 || fab.classList.contains('has-q')); };
-        addEventListener('scroll', showFab, { passive: true }); lenis && lenis.on && lenis.on('scroll', showFab); showFab();
-      }
-      const toResults = () => { closeSheet(); const el = !query ? $('#films') : last.np ? $('#projects') : last.nf ? $('#films') : $('#gallery'); el && (lenis ? lenis.scrollTo(el, { offset: -150, duration: 1.2 }) : el.scrollIntoView({ behavior: 'smooth' })); };
+      let last = { nf: 1, np: 1 }, scope = 'all';
+      const SEC = { films: '#films', projects: '#projects', photos: '#gallery' };
+      const toResults = () => { const el = $(scope !== 'all' ? SEC[scope] : !query ? '#films' : last.np ? '#projects' : last.nf ? '#films' : '#gallery'); el && (lenis ? lenis.scrollTo(el, { offset: -150, duration: 1.2 }) : el.scrollIntoView({ behavior: 'smooth' })); };
       let jumpTimer;
-      const apply = (value, from) => {
+      let sel = noSel();
+      const apply = (value, from, sc, s) => {
+        if (sc) scope = sc;
+        if (s) sel = s;
         query = value.trim();
-        const ws = words(query);
+        test = makeTest(query, sel);
+        const on = !!test, label = describe(query, sel);
+        if (!on) scope = 'all';
+        document.body.dataset.sin = on && scope !== 'all' ? scope : '';
         qIns.forEach(i => { if (i.value !== value) i.value = value; i.closest('.search-box').classList.toggle('has-value', !!query); });
         let nf = 0, np = 0;
-        items.forEach((grp, gi) => grp.els.forEach(el => { const ok = !ws.length || match(grp.key(el), ws); el.classList.toggle('is-hidden-by-search', !ok); if (ok) gi ? np++ : nf++; }));
+        items.forEach((grp, gi) => grp.els.forEach(el => { const ok = !test || test(grp.key(el)); el.classList.toggle('is-hidden-by-search', !ok); if (ok) gi ? np++ : nf++; }));
         last = { nf, np };
         render(true);
         const empty = (sel, n, msg) => { const box = $(sel); let e = box.querySelector(':scope > .search-empty'); if (!n) { if (!e) box.insertAdjacentHTML('beforeend', `<p class="search-empty">${msg}</p>`); } else e && e.remove(); };
         empty('.fgrid', nf, 'No films match this search.'); empty('.pgrid', np, 'No projects match this search.');
-        const none = ws.length && !nf && !np && !list.length;
-        const note = !ws.length ? '' : none
-          ? `Nothing found for “${esc(query)}”. Try a style such as Wabi-Sabi or Japandi, an area such as Tampines, or HDB / Condo.`
-          : `<b>${np}</b> project${np === 1 ? '' : 's'} · <b>${nf}</b> film${nf === 1 ? '' : 's'} · <b>${list.length}</b> photo${list.length === 1 ? '' : 's'} for “${esc(query)}”`;
+        const none = on && !nf && !np && !list.length;
+        const note = !on ? '' : none
+          ? `Nothing found for “${esc(label)}”. Try a style such as Wabi-Sabi or Japandi, an area such as Tampines, or HDB / Condo.`
+          : `<b>${np}</b> project${np === 1 ? '' : 's'} · <b>${nf}</b> film${nf === 1 ? '' : 's'} · <b>${list.length}</b> photo${list.length === 1 ? '' : 's'} for “${esc(label)}”`;
         $$('.search-note').forEach(n => n.innerHTML = note);
-        if (fab) { const tot = np + nf + list.length; fab.classList.toggle('has-q', !!ws.length); $('.pf-fab-label', fab).textContent = ws.length ? `“${query}” · ${none ? 'no results' : tot + ' results'}` : 'Search portfolio'; }
+        const n = scope === 'projects' ? np : scope === 'films' ? nf : scope === 'photos' ? list.length : np + nf + list.length;
+        VS.setActive(label, none ? 0 : n, value, sel);
         hasGSAP && ScrollTrigger.refresh();
         // searching from the hero takes you down to the results
         clearTimeout(jumpTimer);
-        if (ws.length && !none && from && from.closest('.hero-search')) jumpTimer = setTimeout(toResults, 900);
+        if (on && !none && from && from.closest('.hero-search')) jumpTimer = setTimeout(toResults, 900);
       };
+      window.__pfSearch = (q, sc, s) => { apply(q, null, sc || 'all', s || noSel()); clearTimeout(jumpTimer); if (test) setTimeout(toResults, 60); };
       qIns.forEach(inp => {
-        inp.addEventListener('input', () => apply(inp.value, inp));
-        inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); apply(inp.value, inp); clearTimeout(jumpTimer); toResults(); } });
+        inp.addEventListener('input', () => apply(inp.value, inp, 'all', noSel()));
+        inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); apply(inp.value, inp, 'all', noSel()); clearTimeout(jumpTimer); toResults(); } });
       });
-      $$('.search-go').forEach(b => b.addEventListener('click', () => { const inp = b.closest('.search-box').querySelector('input'); apply(inp.value, inp); clearTimeout(jumpTimer); toResults(); }));
-      $$('.search-clear').forEach(b => b.addEventListener('click', () => { apply('', null); b.closest('.search-box').querySelector('input').focus(); }));
-      $$('.search-hints').forEach(h => h.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; apply(b.textContent, null); clearTimeout(jumpTimer); toResults(); }));
-      const pre = new URLSearchParams(location.search).get('q'); if (pre) { apply(pre, null); setTimeout(toResults, 600); }
+      $$('.search-go').forEach(b => b.addEventListener('click', () => { const inp = b.closest('.search-box').querySelector('input'); apply(inp.value, inp, 'all', noSel()); clearTimeout(jumpTimer); toResults(); }));
+      $$('.search-clear').forEach(b => { const inp = b.closest('.search-box').querySelector('.pf-q'); inp && b.addEventListener('click', () => { apply('', null, 'all', noSel()); inp.focus(); }); });
+      $$('.search-hints').forEach(h => h.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; apply(b.textContent, null, 'all', noSel()); clearTimeout(jumpTimer); toResults(); }));
+      const sp = new URLSearchParams(location.search), pre = sp.get('q'); if (pre) { apply(pre, null, SEC[sp.get('in')] ? sp.get('in') : 'all', noSel()); setTimeout(toResults, 600); }
     }
 
     // tabs scroll-spy
